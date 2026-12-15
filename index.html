@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>حضوري | تربية أزهر</title>
+<style>
+body{margin:0 auto;max-width:500px;padding:16px;background:#f3f7f5;color:#10261e;font:16px/1.6 Tahoma,sans-serif}
+h1{color:#0b6b4f;border-bottom:4px solid #a87912}
+input,select,button{box-sizing:border-box;width:100%;font:inherit;padding:10px;margin:4px 0;border-radius:8px;border:1px solid #c5d5ce}
+button{background:#0b6b4f;color:#fff;border:0;font-weight:bold}
+.c{background:#fff;border-radius:10px;padding:10px;margin:8px 0}.bad{color:#b3261e;font-weight:bold}
+#qr img,#qr canvas{display:block;margin:12px auto}video{width:100%}
+#msg{font-weight:bold}
+@media print{button{display:none}}
+</style></head><body>
+<h1>حضوري</h1><p id="msg"></p><div id="app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+// ====== حط بيانات مشروعك هنا ======
+const URL_ = 'https://ezqmribnajkvvdwixvzc.supabase.co';
+const KEY = 'sb_publishable_WsetRvksqFmHufqUGfuovQ_DTUJfDf2';
+// ===================================
+const db=supabase.createClient(URL_,KEY);
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const DEPS=['لغة عربية','لغة إنجليزية','رياضيات','علوم','دراسات اجتماعية','تربية خاصة','رياض أطفال','تكنولوجيا تعليم','تربية فنية','تربية رياضية','لغة فرنسية','لغة ألمانية'];
+const opts=a=>a.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');
+const depSel=()=>`<select id="dep">${opts(DEPS.map(d=>[d,d]))}</select><select id="year">${opts([[1,'الفرقة الأولى'],[2,'الفرقة الثانية'],[3,'الفرقة الثالثة'],[4,'الفرقة الرابعة']])}</select>`;
+let me,timer,stream;
+const say=t=>$('msg').textContent=t;
+const stop=()=>{clearInterval(timer);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null};
+const q=async p=>{const{data,error}=await p;if(error){say('خطأ: '+error.message);throw error}return data};
+const show=h=>{$('app').innerHTML=h+(me?'<button onclick="logout()">خروج</button>':'')};
+const logout=async()=>{stop();await db.auth.signOut();me=null;login()};
+function login(){show(`<input id="no" inputmode="numeric" placeholder="الرقم الجامعي"><input id="pw" type="password" placeholder="كلمة السر (6 على الأقل)"><button onclick="auth(false)">دخول</button><div class="c">طالب جديد؟ اكتب الرقم وكلمة السر فوق وكمل:<input id="name" placeholder="الاسم">${depSel()}<button onclick="auth(true)">إنشاء حساب</button></div>`)}
+async function auth(isNew){say('');const no=$('no').value.trim(),password=$('pw').value,email=no+'@hodoori.app';
+if(!/^\d+$/.test(no))return say('الرقم الجامعي أرقام إنجليزية بس.');
+if(isNew&&!$('name').value.trim())return say('اكتب اسمك.');
+await q(isNew?db.auth.signUp({email,password,options:{data:{name:$('name').value.trim(),dep:$('dep').value,year:$('year').value}}}):db.auth.signInWithPassword({email,password}));start()}
+async function start(){stop();say('');const{data:{session}}=await db.auth.getSession();if(!session){me=null;return login()}
+me=await q(db.from('profiles').select().eq('id',session.user.id).single());me.role=='doctor'?doctor():student()}
+async function student(){stop();
+const L=await q(db.from('lectures').select().eq('dep',me.dep).eq('year',me.year).order('started'));
+const A=await q(db.from('attendance').select().eq('student',me.id));
+const st=Object.fromEntries(A.map(a=>[a.lecture,a.status])),S={};
+L.filter(l=>l.ended).forEach(l=>{const s=S[l.subject]||={n:0,p:0,run:0};s.n++;if(st[l.id]=='present')s.p++;s.run=st[l.id]?0:s.run+1});
+show(`<p>${esc(me.name)}<br>${esc(me.dep)}، الفرقة ${me.year}</p><button onclick="scan()">سجّل حضورك</button>`+Object.entries(S).map(([n,s])=>{const pc=Math.round(s.p/s.n*100);return `<div class="c">${esc(n)}: <span class="${pc<=75?'bad':''}">${pc}%</span> (${s.p} من ${s.n})${pc<=75?'<div class="bad">خلي بالك هتتحرم</div>':''}${s.run>=3?`<div class="bad">غبت ${s.run} مرات ورا بعض</div>`:''}</div>`}).join(''))}
+function scan(){stop();show(`<video id="v" playsinline muted></video><input id="code" placeholder="أو اكتب الكود"><button onclick="attend($('code').value)">تأكيد</button><button onclick="start()">رجوع</button>`);camera()}
+async function camera(){try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}})}catch(e){return say('الكاميرا مش متاحة، اكتب الكود.')}
+const v=$('v'),c=document.createElement('canvas'),x=c.getContext('2d');v.srcObject=stream;await v.play();
+(function f(){if(!stream)return;if(v.videoWidth){c.width=v.videoWidth;c.height=v.videoHeight;x.drawImage(v,0,0);const r=jsQR(x.getImageData(0,0,c.width,c.height).data,c.width,c.height);if(r){stop();return attend(r.data)}}requestAnimationFrame(f)})()}
+async function attend(code){const r=await q(db.rpc('attend',{code}));say({present:'✅ تم تسجيل حضورك',late:'🕒 اتسجلت تأخير'}[r]||'الكود غلط أو انتهى.')}
+async function doctor(){stop();
+const L=await q(db.from('lectures').select().eq('doctor',me.id).order('started',{ascending:false}));
+const open=L.find(l=>!l.ended);if(open)return live(open);
+window.old=L;show(`<p>د. ${esc(me.name)}</p>${depSel()}<input id="sub" placeholder="اسم المادة"><button onclick="begin()">ابدأ المحاضرة</button>`+L.map((l,i)=>`<div class="c">${esc(l.subject)}، ${new Date(l.started).toLocaleDateString('ar-EG')}<button onclick="report(${i})">تقرير الغياب</button></div>`).join(''))}
+async function begin(){const subject=$('sub').value.trim();if(!subject)return say('اكتب اسم المادة.');
+await q(db.from('lectures').insert({dep:$('dep').value,year:+$('year').value,subject}));doctor()}
+const roster=async l=>{const s=await q(db.from('profiles').select().eq('dep',l.dep).eq('year',l.year).eq('role','student').order('name'));const a=await q(db.from('attendance').select().eq('lecture',l.id));const m=Object.fromEntries(a.map(x=>[x.student,x.status]));return s.map(p=>({...p,st:m[p.id]}))};
+function live(l){window.cur=l;show(`<h2>${esc(l.subject)}</h2><div id="qr"></div><h2 id="cd" dir="ltr" style="text-align:center"></h2><button onclick="finish()">إنهاء المحاضرة</button><div id="list"></div>`);
+let last,busy;const tick=async()=>{if(busy)return;busy=true;try{const c=await q(db.rpc('current_code',{lec:l.id}));const R=await roster(l);if(!$('qr'))return;
+if(c!=last){last=c;$('qr').innerHTML='';new QRCode($('qr'),{text:c,width:240,height:240});$('cd').textContent=c}
+$('list').innerHTML=R.map(p=>`<div class="c">${esc(p.name)}: ${{present:'حاضر',late:'متأخر'}[p.st]||'<span class="bad">لم يسجل</span>'}</div>`).join('')}finally{busy=false}};tick();timer=setInterval(tick,3000)}
+async function finish(){stop();await q(db.from('lectures').update({ended:true}).eq('id',cur.id));doctor()}
+async function report(i){const l=old[i],R=(await roster(l)).filter(p=>!p.st);
+show(`<h2>غياب ${esc(l.subject)}</h2><p>${esc(l.dep)}، الفرقة ${l.year}، ${new Date(l.started).toLocaleDateString('ar-EG')}</p>`+(R.map(p=>`<div class="c">${esc(p.name)} (${esc(p.uni_no)})</div>`).join('')||'<p>لا يوجد غياب</p>')+`<button onclick="print()">طباعة / PDF</button><button onclick="doctor()">رجوع</button>`)}
+start();
+</script></body></html>
